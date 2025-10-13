@@ -17,52 +17,36 @@ import path from "path";
  * 5. Winner: Claim reward if all answers correct
  */
 
-// Helper function to get MXE public key with retry
+// Helper function to get MXE public key
 async function getMXEPublicKeyWithRetry(
   provider: AnchorProvider,
   maxRetries: number = 3
 ): Promise<Uint8Array> {
-  // Arcium program ID on devnet
-  const arciumProgramId = new PublicKey("BKck65TgoKRokMjQM3datB9oRwJ8rAj2jxPXvHXUvcL6");
+  // MXE account address from deployment (fixed for your cluster)
+  const mxeAddress = new PublicKey("ArzMiwPGBNx4DHWVKRbonUsEhjQY194eKHts873GKkog");
   
-  // Try different seed combinations
-  const seedVariations = [
-    [Buffer.from("mxe")],
-    [Buffer.from("mxe"), Buffer.from("devnet")],
-  ];
+  console.log(`🔍 Using MXE at: ${mxeAddress.toString()}`);
   
-  for (const seeds of seedVariations) {
-    const [mxePda] = PublicKey.findProgramAddressSync(seeds, arciumProgramId);
-    console.log(`🔍 Trying MXE with seeds ${seeds.map(s => s.toString()).join(', ')}: ${mxePda.toString()}`);
+  try {
+    const mxeAccount = await provider.connection.getAccountInfo(mxeAddress);
     
-    try {
-      const mxeAccount = await provider.connection.getAccountInfo(mxePda);
-      
-      if (mxeAccount) {
-        console.log(`✅ MXE account found! Size: ${mxeAccount.data.length} bytes`);
-        
-        // Parse MXE account to get x25519 public key
-        let mxePublicKey: Uint8Array;
-        
-        if (mxeAccount.data.length >= 40) {
-          // Standard: 8 bytes discriminator + 32 bytes public key
-          mxePublicKey = new Uint8Array(mxeAccount.data.slice(8, 40));
-        } else if (mxeAccount.data.length >= 32) {
-          // No discriminator
-          mxePublicKey = new Uint8Array(mxeAccount.data.slice(0, 32));
-        } else {
-          throw new Error(`Invalid MXE account size: ${mxeAccount.data.length}`);
-        }
-        
-        console.log(`✅ MXE public key: ${Buffer.from(mxePublicKey).toString('hex')}`);
-        return mxePublicKey;
-      }
-    } catch (error: any) {
-      console.log(`   Not found with these seeds`);
+    if (!mxeAccount) {
+      throw new Error(`MXE account not found at ${mxeAddress.toString()}`);
     }
+    
+    console.log(`✅ MXE account found! Size: ${mxeAccount.data.length} bytes`);
+    
+    // Parse MXE account to get x25519 public key
+    // Standard: 8 bytes discriminator + 32 bytes public key
+    const mxePublicKey = new Uint8Array(mxeAccount.data.slice(8, 40));
+    
+    console.log(`✅ MXE public key: ${Buffer.from(mxePublicKey).toString('hex')}`);
+    return mxePublicKey;
+    
+  } catch (error: any) {
+    console.error(`❌ Failed to fetch MXE:`, error.message);
+    throw error;
   }
-  
-  throw new Error("MXE account not found with any seed combination. Run 'arcium deploy' first.");
 }
 
 /**
@@ -162,6 +146,53 @@ async function createQuizSet(
 }
 
 /**
+ * Initialize computation definition for validate_answer
+ * This must be called once before validating any answers
+ */
+async function initValidateAnswerCompDef(
+  program: Program,
+  provider: AnchorProvider
+): Promise<void> {
+  
+  console.log(`\n🔧 Initializing Arcium computation definition...`);
+  
+  const arciumProgramId = new PublicKey("BKck65TgoKRokMjQM3datB9oRwJ8rAj2jxPXvHXUvcL6");
+  const mxePda = new PublicKey("ArzMiwPGBNx4DHWVKRbonUsEhjQY194eKHts873GKkog");
+  
+  // ✅ FIX: Use the expected comp_def address from Arcium logs
+  const compDefPda = new PublicKey("DmQjd2pD4LnuMM5KuQxLw8fmwpoFiQNxj4YSARX1hutd");
+  
+  console.log(`📍 Comp Def PDA: ${compDefPda.toString()}`);
+  
+  try {
+    // Check if already initialized
+    const compDefAccount = await provider.connection.getAccountInfo(compDefPda);
+    if (compDefAccount) {
+      console.log(`✅ Computation definition already initialized`);
+      return;
+    }
+    
+    const tx = await program.methods
+      .initValidateAnswerCompDef()
+      .accounts({
+        payer: provider.wallet.publicKey,
+        mxeAccount: mxePda,
+        compDefAccount: compDefPda,
+        arciumProgram: arciumProgramId,
+        systemProgram: SystemProgram.programId,
+      })
+      .rpc();
+    
+    console.log(`✅ Computation definition initialized`);
+    console.log(`   TX: ${tx.substring(0, 16)}...`);
+    
+  } catch (error: any) {
+    console.error(`❌ Failed to init comp def:`, error.message);
+    throw error;
+  }
+}
+
+/**
  * Add encrypted question to quiz
  */
 async function addEncryptedQuestion(
@@ -243,6 +274,47 @@ async function validateAnswer(
   
   const computationOffset = new anchor.BN(Date.now());
   
+  // Derive all Arcium accounts
+  const arciumProgramId = new PublicKey("BKck65TgoKRokMjQM3datB9oRwJ8rAj2jxPXvHXUvcL6");
+  
+  // Use the actual MXE address from deployment
+  const mxePda = new PublicKey("ArzMiwPGBNx4DHWVKRbonUsEhjQY194eKHts873GKkog");
+  
+  // ✅ FIX: Derive cluster PDA from MXE account key, not cluster ID
+  const [clusterPda] = PublicKey.findProgramAddressSync(
+    [
+      Buffer.from("cluster"),
+      mxePda.toBuffer()  // Use MXE account key directly
+    ],
+    arciumProgramId
+  );
+  console.log(`📍 Cluster PDA: ${clusterPda.toString()}`);
+  
+  const [signPda] = PublicKey.findProgramAddressSync(
+    [Buffer.from("sign")],
+    program.programId
+  );
+  
+  const [mempoolPda] = PublicKey.findProgramAddressSync(
+    [Buffer.from("mempool")],
+    arciumProgramId
+  );
+  
+  const [execpoolPda] = PublicKey.findProgramAddressSync(
+    [Buffer.from("execpool")],
+    arciumProgramId
+  );
+  
+  const [computationPda] = PublicKey.findProgramAddressSync(
+    [Buffer.from("computation"), computationOffset.toArrayLike(Buffer, 'le', 8)],
+    arciumProgramId
+  );
+  
+  const compDefPda = new PublicKey("DmQjd2pD4LnuMM5KuQxLw8fmwpoFiQNxj4YSARX1hutd");
+  
+  const feePoolPda = new PublicKey("6xNY4qzNu7W4k2qY6pJLV3okeQVx3MxJVjhKhR7UMFX8");
+  const clockPda = new PublicKey("SysvarC1ock11111111111111111111111111111111");
+  
   try {
     const tx = await program.methods
       .validateAnswerOnchain(
@@ -252,8 +324,19 @@ async function validateAnswer(
       )
       .accounts({
         payer: provider.wallet.publicKey,
+        signPdaAccount: signPda,
         questionBlock: questionBlockPda,
         quizSet: quizSetPda,
+        mxeAccount: mxePda,
+        mempoolAccount: mempoolPda,
+        executingPool: execpoolPda,
+        computationAccount: computationPda,
+        compDefAccount: compDefPda,
+        clusterAccount: clusterPda,
+        poolAccount: feePoolPda,
+        clockAccount: clockPda,
+        systemProgram: SystemProgram.programId,
+        arciumProgram: arciumProgramId,
       })
       .rpc();
     
@@ -386,6 +469,15 @@ async function main() {
   console.log("\n" + "=".repeat(70));
   
   try {
+
+    // ===== STEP 0: Initialize Arcium Computation Definition =====
+    console.log("\n" + "▶".repeat(35));
+    console.log("STEP 0: INITIALIZE ARCIUM");
+    console.log("▶".repeat(35));
+    
+    await initValidateAnswerCompDef(program, provider);
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    
     // ===== SCENARIO: Create quiz and play =====
     
     const quizName = "Solana Basics Quiz";
@@ -526,5 +618,6 @@ export {
   claimReward, 
   checkQuizStatus,
   encryptAnswer,
-  getMXEPublicKeyWithRetry 
+  getMXEPublicKeyWithRetry,
+  initValidateAnswerCompDef
 };

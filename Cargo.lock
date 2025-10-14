@@ -908,7 +908,6 @@ name = "encrypted-ixs"
 version = "0.1.0"
 dependencies = [
  "arcis-imports",
- "base64ct",
 ]
 
 [[package]]

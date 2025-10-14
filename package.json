@@ -3,8 +3,8 @@
   "scripts": {
     "lint:fix": "prettier */*.js \"*/**/*{.js,.ts}\" -w",
     "lint": "prettier */*.js \"*/**/*{.js,.ts}\" --check",
-    "quiz:encrypt": "ts-node examples/quiz-encryption.ts",
-    "quiz:decrypt": "ts-node examples/quiz-decryption.ts",
+    "init:comp-def": "ts-node examples/init-comp-def.ts",
+    "quiz:test": "ts-node examples/quiz-test.ts",
     "build": "anchor build",
     "test": "anchor test"
   },

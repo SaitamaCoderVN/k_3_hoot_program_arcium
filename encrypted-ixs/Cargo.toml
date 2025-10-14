@@ -4,8 +4,4 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-base64ct = "1.7.0"
-arcis-imports = "0.3.0"
-
-[patch.crates-io]
-proc-macro2 = { git = 'https://github.com/arcium-hq/proc-macro2.git' }
+arcis-imports = { version = "0.3.0" }

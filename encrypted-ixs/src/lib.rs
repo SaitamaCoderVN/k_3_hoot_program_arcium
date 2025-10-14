@@ -21,28 +21,4 @@ mod circuits {
         let is_correct = input.user_answer == input.correct_answer;
         is_correct.reveal()
     }
-
-    // ===== ADVANCED: TEXT ANSWER VALIDATION =====
-    // For text-based answers (up to 32 bytes)
-    
-    pub struct TextAnswer {
-        user_answer: [u8; 32],
-        correct_answer: [u8; 32],
-    }
-
-    #[instruction]
-    pub fn validate_text_answer(input_ctxt: Enc<Shared, TextAnswer>) -> bool {
-        let input = input_ctxt.to_arcis();
-        
-        let mut is_correct = true;
-        
-        // Compare all bytes
-        for i in 0..32 {
-            if input.user_answer[i] != input.correct_answer[i] {
-                is_correct = false;
-            }
-        }
-        
-        is_correct.reveal()
-    }
 }

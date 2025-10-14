@@ -6,10 +6,10 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-k_3_hoot_program_arcium = "3RketENsQDUBBGWEXUySxeDRRinbUcxpujnS2VTvNKCZ"
+k_3_hoot_program_arcium = "4cFJG9XUcYGmNG6H3xNASihZ8rR9TSfYZQaxPZUxZGMq"
 
 [programs.localnet]
-k_3_hoot_program_arcium = "3RketENsQDUBBGWEXUySxeDRRinbUcxpujnS2VTvNKCZ"
+k_3_hoot_program_arcium = "4cFJG9XUcYGmNG6H3xNASihZ8rR9TSfYZQaxPZUxZGMq"
 
 [registry]
 url = "https://api.apr.dev"

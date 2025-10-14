@@ -5,7 +5,7 @@ use arcium_client::idl::arcium::types::CallbackAccount;
 // ===== ARCIUM CONSTANTS =====
 const COMP_DEF_OFFSET_VALIDATE_ANSWER: u32 = comp_def_offset("validate_answer");
 
-declare_id!("3RketENsQDUBBGWEXUySxeDRRinbUcxpujnS2VTvNKCZ");
+declare_id!("4cFJG9XUcYGmNG6H3xNASihZ8rR9TSfYZQaxPZUxZGMq");
 
 #[arcium_program]
 pub mod k_3_hoot_program_arcium {
@@ -93,6 +93,8 @@ pub mod k_3_hoot_program_arcium {
         ctx: Context<ValidateAnswerOnchain>,
         computation_offset: u64,
         encrypted_user_answer: [u8; 32],  // User's encrypted answer (0-3 for A/B/C/D)
+        pub_key: [u8; 32],                // x25519 public key for encryption
+        nonce: u128,                       // Nonce for encryption
         question_index: u8,
     ) -> Result<()> {
         ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
@@ -102,9 +104,11 @@ pub mod k_3_hoot_program_arcium {
         require!(quiz_set.is_initialized, QuizError::QuizNotInitialized);
         require!(question_index > 0 && question_index <= quiz_set.question_count, QuizError::InvalidQuestionIndex);
 
-        // Build arguments for Arcium MPC computation
-        // Both user_answer and correct_answer are encrypted u8 values
+        // Build arguments for Arcium MPC computation following docs pattern
+        // ArcisPubkey and Nonce are SHARED for all encrypted inputs
         let args = vec![
+            Argument::ArcisPubkey(pub_key),
+            Argument::PlaintextU128(nonce),
             Argument::EncryptedU8(encrypted_user_answer),
             Argument::EncryptedU8(question_block.encrypted_correct_answer),
         ];
@@ -332,7 +336,7 @@ pub struct ValidateAnswerCallback<'info> {
     pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
 
     #[account(address = ::anchor_lang::solana_program::sysvar::instructions::ID)]
-    /// CHECK: instructions_sysvar
+    /// CHECK: instructions_sysvar, checked by the account constraint
     pub instructions_sysvar: AccountInfo<'info>,
     
     /// CHECK: User who submitted the answer

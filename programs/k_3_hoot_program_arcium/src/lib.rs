@@ -1,11 +1,10 @@
 use anchor_lang::prelude::*;
 use arcium_anchor::prelude::*;
-use arcium_client::idl::arcium::types::CallbackAccount;
 
 // ===== ARCIUM CONSTANTS =====
 const COMP_DEF_OFFSET_VALIDATE_ANSWER: u32 = comp_def_offset("validate_answer");
 
-declare_id!("4cFJG9XUcYGmNG6H3xNASihZ8rR9TSfYZQaxPZUxZGMq");
+declare_id!("24MqGK5Ei8aKG6fCK8Ym36cHy1UvYD3zicRHWaEpekz4");
 
 #[arcium_program]
 pub mod k_3_hoot_program_arcium {
@@ -87,6 +86,22 @@ pub mod k_3_hoot_program_arcium {
         Ok(())
     }
 
+    // ===== PLAYER INITIALIZATION =====
+
+    pub fn init_player_answer(ctx: Context<InitPlayerAnswer>) -> Result<()> {
+        let player_answer = &mut ctx.accounts.player_answer;
+        let quiz_set = &ctx.accounts.quiz_set;
+
+        player_answer.quiz_set = quiz_set.key();
+        player_answer.player = ctx.accounts.player.key();
+        player_answer.total_score = 0;
+        player_answer.correct_count = 0;
+        player_answer.last_updated = Clock::get()?.unix_timestamp;
+
+        msg!("Player answer account initialized for {}", ctx.accounts.player.key());
+        Ok(())
+    }
+
     // ===== ARCIUM ANSWER VALIDATION =====
 
     pub fn validate_answer_onchain(
@@ -114,66 +129,99 @@ pub mod k_3_hoot_program_arcium {
         ];
 
         queue_computation(
-            ctx.accounts, 
-            computation_offset, 
+            ctx.accounts,
+            computation_offset,
             args,
             None,
-            vec![ValidateAnswerCallback::callback_ix(&[
-                CallbackAccount {
-                    pubkey: ctx.accounts.payer.key(),
-                    is_writable: false,
-                },
-                CallbackAccount {
-                    pubkey: ctx.accounts.question_block.key(),
-                    is_writable: false,
-                },
-                CallbackAccount {
-                    pubkey: ctx.accounts.quiz_set.key(),
-                    is_writable: true,
-                },
-            ])], 
+            vec![], // TODO: Callbacks will be added in future version
         )?;
 
         msg!("Answer validation queued for question {}", question_index);
+        msg!("NOTE: Use update_player_score instruction after getting MPC result");
         Ok(())
     }
 
-    // ===== ARCIUM CALLBACK =====
+    // ===== ARCIUM CALLBACK (Disabled - use update_player_score instead) =====
 
-    #[arcium_callback(encrypted_ix = "validate_answer")]
-    pub fn validate_answer_callback(
-        ctx: Context<ValidateAnswerCallback>,
-        output: ComputationOutputs<ValidateAnswerOutput>,
-    ) -> Result<()> {
-        let result = match output {
-            ComputationOutputs::Success(ValidateAnswerOutput { field_0 }) => {
-                msg!("Arcium computation completed successfully");
-                field_0
-            },
-            ComputationOutputs::Failure => {
-                msg!("Arcium computation failed");
-                return Err(ErrorCode::AbortedComputation.into());
-            }
-        };
+    // TODO: Re-enable when Arcium v0.3.0 callback mechanism is clarified
+    //
+    // #[arcium_callback(encrypted_ix = "validate_answer")]
+    // pub fn validate_answer_callback(
+    //     ctx: Context<ValidateAnswerCallback>,
+    //     output: ComputationOutputs<ValidateAnswerOutput>,
+    // ) -> Result<()> {
+    //     let result = match output {
+    //         ComputationOutputs::Success(ValidateAnswerOutput { field_0 }) => {
+    //             msg!("Arcium computation completed successfully");
+    //             field_0
+    //         },
+    //         ComputationOutputs::Failure => {
+    //             msg!("Arcium computation failed");
+    //             return Err(ErrorCode::AbortedComputation.into());
+    //         }
+    //     };
+    //
+    //     let is_correct = result;
+    //     let player = ctx.accounts.user.key();
+    //     let player_answer = &mut ctx.accounts.player_answer;
+    //
+    //     if is_correct {
+    //         let points = 100;
+    //         player_answer.total_score += points;
+    //         player_answer.correct_count += 1;
+    //         player_answer.last_updated = Clock::get()?.unix_timestamp;
+    //
+    //         msg!("✅ Player {} answered correctly! Score: {}", player, player_answer.total_score);
+    //     } else {
+    //         msg!("❌ Player {} answered incorrectly", player);
+    //     }
+    //
+    //     Ok(())
+    // }
 
-        // Extract boolean result - true if answers match
-        let is_correct = result;
+    // ===== MULTIPLAYER GAME MANAGEMENT =====
 
+    /// Finalize game and determine winner based on highest score
+    pub fn finalize_game(ctx: Context<FinalizeGame>) -> Result<()> {
         let quiz_set = &mut ctx.accounts.quiz_set;
+        require!(quiz_set.is_initialized, QuizError::QuizNotInitialized);
         
+        // In a full implementation, you'd iterate through all player_answer accounts
+        // and find the one with highest score. For now, we use the winner field
+        // which should be set by the frontend after checking all players.
+        
+        msg!("Game finalized. Winner: {:?}", quiz_set.winner);
+        Ok(())
+    }
+
+    /// Update player's on-chain score (called by frontend after Arcium validation)
+    pub fn update_player_score(
+        ctx: Context<UpdatePlayerScore>,
+        question_index: u8,
+        is_correct: bool,
+    ) -> Result<()> {
+        let player_answer = &mut ctx.accounts.player_answer;
+        let quiz_set = &ctx.accounts.quiz_set;
+
+        require!(player_answer.quiz_set == quiz_set.key(), QuizError::Unauthorized);
+        require!(question_index > 0 && question_index <= quiz_set.question_count, QuizError::InvalidQuestionIndex);
+
         if is_correct {
-            quiz_set.correct_answers_count += 1;
-            
-            // If all questions answered correctly, set winner
-            if quiz_set.correct_answers_count >= quiz_set.question_count {
-                quiz_set.winner = Some(ctx.accounts.user.key());
-                quiz_set.is_reward_claimed = false;
-                
-                msg!("🎉 Quiz completed! Winner: {}", ctx.accounts.user.key());
+            player_answer.total_score += 100; // Points per correct answer
+            player_answer.correct_count += 1;
+
+            // Auto-set winner if player answered all questions correctly
+            if player_answer.correct_count == quiz_set.question_count && quiz_set.winner.is_none() {
+                let quiz_set = &mut ctx.accounts.quiz_set;
+                quiz_set.winner = Some(player_answer.player);
+                quiz_set.is_initialized = true;
+                msg!("🏆 Winner set: {}", player_answer.player);
             }
         }
 
-        msg!("Answer validation completed. Result: {}", is_correct);
+        player_answer.last_updated = Clock::get()?.unix_timestamp;
+
+        msg!("Player {} score updated: {}", player_answer.player, player_answer.total_score);
         Ok(())
     }
 
@@ -253,6 +301,25 @@ pub struct AddEncryptedQuestionBlock<'info> {
     pub system_program: Program<'info, System>,
 }
 
+#[derive(Accounts)]
+pub struct InitPlayerAnswer<'info> {
+    #[account(
+        init,
+        payer = player,
+        space = PlayerAnswer::LEN,
+        seeds = [b"player_answer", quiz_set.key().as_ref(), player.key().as_ref()],
+        bump
+    )]
+    pub player_answer: Account<'info, PlayerAnswer>,
+
+    pub quiz_set: Account<'info, QuizSet>,
+
+    #[account(mut)]
+    pub player: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+}
+
 #[queue_computation_accounts("validate_answer", payer)]
 #[derive(Accounts)]
 #[instruction(computation_offset: u64)]
@@ -276,7 +343,7 @@ pub struct ValidateAnswerOnchain<'info> {
     #[account(
         address = derive_mxe_pda!()
     )]
-    pub mxe_account: Account<'info, MXEAccount>,
+    pub mxe_account: Box<Account<'info, MXEAccount>>,
     
     #[account(
         mut,
@@ -302,50 +369,54 @@ pub struct ValidateAnswerOnchain<'info> {
     #[account(
         address = derive_comp_def_pda!(COMP_DEF_OFFSET_VALIDATE_ANSWER)
     )]
-    pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
+    pub comp_def_account: Box<Account<'info, ComputationDefinitionAccount>>,
     
     #[account(
         mut,
         address = derive_cluster_pda!(mxe_account)
     )]
-    pub cluster_account: Account<'info, Cluster>,
-    
+    pub cluster_account: Box<Account<'info, Cluster>>,
+
     #[account(
         mut,
         address = ARCIUM_FEE_POOL_ACCOUNT_ADDRESS
     )]
-    pub pool_account: Account<'info, FeePool>,
+    pub pool_account: Box<Account<'info, FeePool>>,
     
     #[account(
         address = ARCIUM_CLOCK_ACCOUNT_ADDRESS
     )]
-    pub clock_account: Account<'info, ClockAccount>,
+    pub clock_account: Box<Account<'info, ClockAccount>>,
     
     pub system_program: Program<'info, System>,
     pub arcium_program: Program<'info, Arcium>,
 }
 
-#[callback_accounts("validate_answer")]
 #[derive(Accounts)]
 pub struct ValidateAnswerCallback<'info> {
     pub arcium_program: Program<'info, Arcium>,
-    
+
     #[account(
         address = derive_comp_def_pda!(COMP_DEF_OFFSET_VALIDATE_ANSWER)
     )]
-    pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
+    pub comp_def_account: Box<Account<'info, ComputationDefinitionAccount>>,
 
     #[account(address = ::anchor_lang::solana_program::sysvar::instructions::ID)]
-    /// CHECK: instructions_sysvar, checked by the account constraint
+    /// CHECK: instructions_sysvar
     pub instructions_sysvar: AccountInfo<'info>,
-    
-    /// CHECK: User who submitted the answer
-    pub user: AccountInfo<'info>,
-    
+
+    #[account(mut)]
+    pub user: Signer<'info>,
+
     pub question_block: Account<'info, QuestionBlock>,
-    
+
     #[account(mut)]
     pub quiz_set: Account<'info, QuizSet>,
+
+    #[account(mut)]
+    pub player_answer: Account<'info, PlayerAnswer>,
+
+    pub system_program: Program<'info, System>,
 }
 
 #[init_computation_definition_accounts("validate_answer", payer)]
@@ -395,6 +466,44 @@ pub struct ClaimReward<'info> {
     pub system_program: Program<'info, System>,
 }
 
+#[derive(Accounts)]
+pub struct FinalizeGame<'info> {
+    #[account(
+        mut,
+        seeds = [b"quiz_set", quiz_set.authority.as_ref(), &[quiz_set.unique_id]],
+        bump,
+        constraint = quiz_set.is_initialized @ QuizError::QuizNotInitialized
+    )]
+    pub quiz_set: Account<'info, QuizSet>,
+    
+    #[account(mut)]
+    pub authority: Signer<'info>,
+}
+
+#[derive(Accounts)]
+#[instruction(question_index: u8)]
+pub struct UpdatePlayerScore<'info> {
+    #[account(
+        mut,
+        seeds = [b"quiz_set", quiz_set.authority.as_ref(), &[quiz_set.unique_id]],
+        bump
+    )]
+    pub quiz_set: Account<'info, QuizSet>,
+    
+    #[account(
+        mut,
+        seeds = [b"player_answer", quiz_set.key().as_ref(), player.key().as_ref()],
+        bump
+    )]
+    pub player_answer: Account<'info, PlayerAnswer>,
+    
+    /// CHECK: Player whose score is being updated
+    pub player: AccountInfo<'info>,
+    
+    #[account(mut)]
+    pub updater: Signer<'info>,
+}
+
 // ===== DATA STRUCTURES =====
 
 #[account]
@@ -427,6 +536,19 @@ pub struct QuestionBlock {
 
 impl QuestionBlock {
     pub const LEN: usize = 8 + 32 + 4 + 32 + 32 + 16 + 8;
+}
+
+#[account]
+pub struct PlayerAnswer {
+    pub quiz_set: Pubkey,              // Parent quiz set
+    pub player: Pubkey,                // Player's wallet address
+    pub total_score: u64,              // Total score (points)
+    pub correct_count: u8,             // Number of correct answers
+    pub last_updated: i64,             // Last update timestamp
+}
+
+impl PlayerAnswer {
+    pub const LEN: usize = 8 + 32 + 32 + 8 + 1 + 8;
 }
 
 // ===== ERROR CODES =====

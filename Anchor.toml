@@ -6,10 +6,10 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-k_3_hoot_program_arcium = "4cFJG9XUcYGmNG6H3xNASihZ8rR9TSfYZQaxPZUxZGMq"
+k_3_hoot_program_arcium = "24MqGK5Ei8aKG6fCK8Ym36cHy1UvYD3zicRHWaEpekz4"
 
 [programs.localnet]
-k_3_hoot_program_arcium = "4cFJG9XUcYGmNG6H3xNASihZ8rR9TSfYZQaxPZUxZGMq"
+k_3_hoot_program_arcium = "24MqGK5Ei8aKG6fCK8Ym36cHy1UvYD3zicRHWaEpekz4"
 
 [registry]
 url = "https://api.apr.dev"
@@ -19,4 +19,4 @@ cluster = "devnet"
 wallet = "~/.config/solana/id.json"
 
 [scripts]
-test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"
+test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 'tests/*.ts'"

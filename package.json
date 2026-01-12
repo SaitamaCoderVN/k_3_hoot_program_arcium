@@ -5,8 +5,13 @@
     "lint": "prettier */*.js \"*/**/*{.js,.ts}\" --check",
     "init:comp-def": "ts-node examples/init-comp-def.ts",
     "quiz:test": "ts-node examples/quiz-test.ts",
+    "encryption:demo": "ts-node examples/encryption-demo.ts",
     "build": "anchor build",
-    "test": "anchor test"
+    "build:arcium": "arcium build",
+    "test": "anchor test",
+    "test:devnet": "ANCHOR_PROVIDER_URL=https://api.devnet.solana.com ANCHOR_WALLET=~/.config/solana/id.json ts-mocha -p ./tsconfig.json -t 1000000 tests/devnet-test.ts",
+    "deploy:devnet": "./scripts/deploy-devnet.sh",
+    "deploy": "anchor deploy --provider.cluster devnet"
   },
   "dependencies": {
     "@arcium-hq/client": "0.3.0",
